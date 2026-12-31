@@ -1,0 +1,55 @@
+name: Deploy digest preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane_marker:
+        description: Lane marker for the public review copy; leave empty when cleaning it up.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Render the review copy
+        env:
+          LANE_MARKER: ${{ inputs.lane_marker }}
+        run: |
+          printf 'LANE_MARKER=%s\nPORT=8787\n' "$LANE_MARKER" > .env
+          pnpm start > rig.log 2>&1 &
+          for attempt in {1..20}; do
+            curl --fail --silent --show-error http://127.0.0.1:8787/digest/2026-10-28 > digest.html && break
+            sleep 1
+          done
+          test -s digest.html
+          mkdir public
+          mv digest.html public/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
